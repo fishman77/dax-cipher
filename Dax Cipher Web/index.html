@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Dax Cipher</title>
+
+<!-- Makes it open full screen (no Safari bars) when added to the Home Screen -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Dax Cipher">
+<meta name="theme-color" content="#000000">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; background: #000; color: #fff;
+    font-family: -apple-system, system-ui, sans-serif;
+    overscroll-behavior: none;
+  }
+  .screen { display: none; position: fixed; inset: 0; }
+  .screen.active { display: flex; }
+
+  /* ---------- MENU ---------- */
+  #menu { align-items: center; justify-content: center; }
+  .art {
+    position: relative;
+    /* fit the drawing on screen, keeping its shape (1436 x 1043) */
+    width: min(100vw, calc(100vh * 1436 / 1043));
+    aspect-ratio: 1436 / 1043;
+  }
+  .art img { width: 100%; height: 100%; display: block; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .hotspot {
+    position: absolute; border: 0; padding: 0; background: transparent;
+    border-radius: 50%; cursor: pointer;
+    transition: background-color .1s;
+  }
+  .hotspot:active { background: rgba(255,255,255,.25); }
+  /* Positions are % of the drawing. Set SHOW_GUIDES below to true to see them. */
+  #encodeBtn { left: 13.5%; top: 70%;   width: 27%; height: 22%; }
+  #decodeBtn { left: 45.5%; top: 75%;   width: 31%; height: 16%; }
+  body.guides #encodeBtn { background: rgba(0,0,255,.35); }
+  body.guides #decodeBtn { background: rgba(0,255,0,.35); }
+
+  /* ---------- ENCODE / DECODE ---------- */
+  .tool {
+    flex-direction: column; gap: 20px; overflow-y: auto;
+    padding: calc(env(safe-area-inset-top) + 16px) calc(env(safe-area-inset-right) + 24px)
+             calc(env(safe-area-inset-bottom) + 24px) calc(env(safe-area-inset-left) + 24px);
+    background: #111;
+  }
+  .top { display: flex; align-items: center; gap: 12px; }
+  .back {
+    font-size: 18px; color: var(--accent); background: none; border: 0; padding: 8px 4px; cursor: pointer;
+  }
+  h1 { margin: 0; font-size: 30px; }
+  textarea {
+    width: 100%; min-height: 110px; font-size: 20px; padding: 14px;
+    border-radius: 12px; border: 2px solid #333; background: #1c1c1e; color: #fff; resize: vertical;
+  }
+  textarea:focus { outline: none; border-color: var(--accent); }
+  .result {
+    font-size: 22px; padding: 16px; border-radius: 12px; background: #2c2c2e;
+    min-height: 60px; white-space: pre-wrap; word-break: break-word;
+  }
+  .result.empty { color: #777; }
+  #encode .result { font-family: ui-monospace, Menlo, monospace; }
+  .copy {
+    align-self: flex-start; font-size: 18px; font-weight: 600; color: #fff;
+    background: var(--accent); border: 0; border-radius: 12px; padding: 12px 22px; cursor: pointer;
+  }
+  .copy:disabled { opacity: .4; }
+  #encode { --accent: #ff2d55; }
+  #decode { --accent: #30b350; }
+</style>
+</head>
+<body>
+
+<!-- MENU SCREEN -->
+<div id="menu" class="screen active">
+  <div class="art">
+    <img src="menu.jpg" alt="Dax Cipher">
+    <button id="encodeBtn" class="hotspot" aria-label="Encode"></button>
+    <button id="decodeBtn" class="hotspot" aria-label="Decode"></button>
+  </div>
+</div>
+
+<!-- ENCODE SCREEN -->
+<div id="encode" class="screen tool">
+  <div class="top"><button class="back">‹ Menu</button></div>
+  <h1>Encode</h1>
+  <textarea id="encodeIn" placeholder="Type your message…" autocapitalize="characters" autocorrect="off" spellcheck="false"></textarea>
+  <div id="encodeOut" class="result empty">Result</div>
+  <button id="encodeCopy" class="copy" disabled>Copy to clipboard</button>
+</div>
+
+<!-- DECODE SCREEN -->
+<div id="decode" class="screen tool">
+  <div class="top"><button class="back">‹ Menu</button></div>
+  <h1>Decode</h1>
+  <textarea id="decodeIn" placeholder="Paste cipher…" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+  <div id="decodeOut" class="result empty">Result</div>
+  <button id="decodeCopy" class="copy" disabled>Copy to clipboard</button>
+</div>
+
+<script>
+// Set to true while lining up the buttons, false to hide them
+const SHOW_GUIDES = false;
+if (SHOW_GUIDES) document.body.classList.add('guides');
+
+// ----- THE CIPHER (same as the Swift version) -----
+const DICTIONARY = {
+  A: "%", B: "6", C: "-", D: "2", E: "=", F: "7", G: "5", H: "#", I: "4",
+  J: "1", K: "0", L: "9", M: ";", N: ":", O: "\"", P: "'", Q: ")", R: "8",
+  S: "(", T: "*", U: "&", V: "3", W: "$", X: "+", Y: "/", Z: "@"
+};
+const REVERSE = {};
+for (const [k, v] of Object.entries(DICTIONARY)) REVERSE[v] = k;
+// iPad "smart quotes" turn " and ' into curly ones — treat them the same
+REVERSE["“"] = "O"; REVERSE["”"] = "O";
+REVERSE["‘"] = "P"; REVERSE["’"] = "P";
+
+function encode(text) {
+  let result = "";
+  for (const ch of text.toUpperCase()) {
+    result = (DICTIONARY[ch] ?? ch) + result;   // new symbol goes in front (like the Shortcut)
+  }
+  return result;
+}
+
+function decode(text) {
+  let result = "";
+  for (const ch of Array.from(text).reverse()) {
+    result += REVERSE[ch] ?? ch.toUpperCase();
+  }
+  return result;
+}
+
+// ----- SCREENS -----
+function show(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id));
+}
+document.getElementById('encodeBtn').onclick = () => { show('encode'); document.getElementById('encodeIn').focus(); };
+document.getElementById('decodeBtn').onclick = () => { show('decode'); document.getElementById('decodeIn').focus(); };
+document.querySelectorAll('.back').forEach(b => b.onclick = () => { document.activeElement.blur(); show('menu'); });
+
+// ----- WIRE UP ENCODE / DECODE -----
+function hookUp(inputId, outputId, copyId, fn) {
+  const input = document.getElementById(inputId);
+  const output = document.getElementById(outputId);
+  const copy = document.getElementById(copyId);
+  input.addEventListener('input', () => {
+    const r = fn(input.value);
+    output.textContent = r || "Result";
+    output.classList.toggle('empty', !r);
+    copy.disabled = !r;
+    copy.textContent = "Copy to clipboard";
+  });
+  copy.onclick = async () => {
+    const r = fn(input.value);
+    try {
+      await navigator.clipboard.writeText(r);
+    } catch {
+      // fallback for older Safari
+      const t = document.createElement('textarea');
+      t.value = r; document.body.appendChild(t); t.select();
+      document.execCommand('copy'); t.remove();
+    }
+    copy.textContent = "Copied!";
+  };
+}
+hookUp('encodeIn', 'encodeOut', 'encodeCopy', encode);
+hookUp('decodeIn', 'decodeOut', 'decodeCopy', decode);
+
+// ----- WORK OFFLINE once it's been opened one time -----
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
